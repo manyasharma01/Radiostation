@@ -1,0 +1,286 @@
+<?php
+require(drupal_get_path('module', 'cjsfdonate') . '/mpgClasses.php');
+
+$transaction_result = null;
+
+function cjsfdonate_form_alter(&$form, &$form_state, $form_id)  {
+  switch ($form_id)  {
+    case 'webform_client_form_1287':
+      $type = "product_typef";
+      $nodes = node_load_multiple(array(), array('type' => 'station_program'));
+      $programs = array();
+      foreach ($nodes as $node) {
+        $times = $node->times;
+        if (count($times) == 0) {
+          continue;
+        }
+        foreach ($times[581] as $index=>$showtime) {
+          $startTimeOffset = $showtime['start'];
+          $startTime = _getFormattedDayUtil($startTimeOffset).' '._getFormattedTimeUtil($startTimeOffset);
+          $node_name = $node->title."\t-\t".$startTime;
+          $programs[$node_name] = $node_name;
+        }
+      }
+      asort($programs);
+
+      $form['submitted']['programs_donated_to']['#options'] = $programs;
+      array_splice($form['#submit'], 1, 0, array(cjsfdonate_form_submit));
+      array_splice($form['#validate'], 0, 0, array(cjsfdonate_form_validate));
+      break;
+   }
+}
+
+function cjsfdonate_form_submit(&$form, &$form_state) {
+  global $transaction_result;
+
+  $transaction_result = null;
+}
+
+function cjsfdonate_form_validate(&$form, &$form_state) {
+  if(empty($form_state['values']['submitted']['first_name'])) {
+    form_set_error('first_name', 'First Name cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['last_name'])) {
+    form_set_error('last_name', 'Last Name cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['address_line_1'])) {
+    form_set_error('address_line_1', 'Address Line 1 cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['city'])) {
+    form_set_error('city', 'City cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['province'])) {
+    form_set_error('province', 'Province cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['postal_code'])) {
+    form_set_error('postal_code', 'Postal Code cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['country'])) {
+    form_set_error('country', 'Country cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['email'])) {
+    form_set_error('email', 'Email cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['phone'])) {
+    form_set_error('phone', 'Phone cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['programs_donated_to'])) {
+    form_set_error('programs_donated_to', 'Programs Donated To cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['donation_amount_dd'])) {
+    form_set_error('donation_amount_dd', 'Donation Amount cannot be empty');
+    return false;
+  } else if($form_state['values']['submitted']['donation_amount']) {
+    if(empty($form_state['values']['submitted']['donation_amount'])) {
+      form_set_error('donation_amount', 'Donation Amount cannot be empty');
+      return false;
+    } else if ($form_state['values']['submitted']['donation_amount'] == '0.00') {
+      form_set_error('donation_amount', 'Donation Amount cannot be 0.00');
+      return false;
+    } else if ($form_state['values']['submitted']['donation_amount'] == '0') {
+      form_set_error('donation_amount', 'Donation Amount cannot be 0');
+      return false;
+    }
+  }
+  if(empty($form_state['values']['submitted']['expiry_date'])) {
+    form_set_error('expiry_date', 'Expiry Date cannot be empty');
+    return false;
+  }
+  if(empty($form_state['values']['submitted']['card_number'])) {
+    form_set_error('card_number', 'Card Number cannot be empty');
+    return false;
+  } else if(!_check_cc($form_state['values']['submitted']['card_number'])) {
+    form_set_error('card_number', 'Invalid credit card number');
+    return false;
+  }
+
+  global $transaction_result;
+  global $user;
+
+  $store_id = 'gwca069813';
+  $api_token = 'NeagvDWcy9LKYAoyz4UB';
+
+  $amount = $form_state['values']['submitted']['donation_amount'];
+  if(!$form_state['values']['submitted']['donation_amount']) {
+    $amount = $form_state['values']['submitted']['donation_amount_dd'];
+  }
+  $amount = (double) $amount;
+  $amount .= ".00";
+
+  $mpgTxn = new mpgTransaction(array(
+      'type' => 'purchase',
+      'order_id' => 'ord-'.date("dmy-G:i:s"),
+      'cust_id' => $user->id,
+      'amount' => $amount,
+      'pan' => $form_state['values']['submitted']['card_number'],
+      'expdate' => $form_state['values']['submitted']['expiry_date'],
+      'crypt_type' => '5',
+      'dynamic_descriptor' => 'CJSF 90.1 FM RADIO'
+    )
+  );
+
+  $mpgRequest = new mpgRequest($mpgTxn);
+  $mpgRequest->setProcCountryCode("CA"); 
+
+  $mpgHttpPost = new mpgHttpsPost($store_id, $api_token, $mpgRequest);
+
+  $transaction_result = $mpgHttpPost->getMpgResponse();
+
+  switch($transaction_result->getResponseCode()) {
+    case '050':
+    case '074':
+    case 'null':
+      form_set_error(null, 'System Unavailable');
+      break;
+    case '051':
+    case '482':
+    case '484':
+      form_set_error(null, 'Card Expired');
+      break;
+    case '075':
+      form_set_error(null, 'Invalid Card');
+      break;
+    case '208':
+    case '475':
+      form_set_error(null, 'Invalid Expiry Date');
+      break;
+    case '076':
+    case '079':
+    case '080':
+    case '081':
+    case '082':
+    case '083':
+      form_set_error(null, 'Insufficient Funds');
+      break;
+    case '077':
+      form_set_error(null, 'Preauth Full');
+      break;
+    case '078':
+      form_set_error(null, 'Duplicate Transaction');
+      break;
+    case '481':
+    case '483':
+      form_set_error(null, 'Declined');
+      break;
+    case '485':
+      form_set_error(null, 'Not Authorized');
+      break;
+    case '486':
+    case '487':
+    case '489':
+    case '490':
+      form_set_error(null, 'CVD');
+      break;
+    default:
+        $form_state['values']['submitted']['transaction_id'] = $transaction_result->getTxnNumber();
+        $form_state['values']['submitted']['transaction_status'] = $transaction_result->getMessage();
+      break;
+  }
+}
+
+function _check_cc($cc, $extra_check = false){
+    $cards = array(
+      "visa" => "(4\d{12}(?:\d{3})?)",
+      "amex" => "(3[47]\d{13})",
+      "jcb" => "(35[2-8][89]\d\d\d{10})",
+      "maestro" => "((?:5020|5038|6304|6579|6761)\d{12}(?:\d\d)?)",
+      "solo" => "((?:6334|6767)\d{12}(?:\d\d)?\d?)",
+      "mastercard" => "(?:5[1-5][0-9]{2}|222[1-9]|22[3-9][0-9]|2[3-6][0-9]{2}|27[01][0-9]|2720)[0-9]{12}",
+      "switch" => "(?:(?:(?:4903|4905|4911|4936|6333|6759)\d{12})|(?:(?:564182|633110)\d{10})(\d\d)?\d?)",
+    );
+    $names = array("Visa", "American Express", "JCB", "Maestro", "Solo", "Mastercard", "Switch");
+    $matches = array();
+    $pattern = "#^(?:".implode("|", $cards).")$#";
+    $result = preg_match($pattern, str_replace(" ", "", $cc), $matches);
+    if($extra_check && $result > 0){
+      $result = (validatecard($cc))?1:0;
+    }
+    return ($result>0);
+}
+
+function validatecard($cardnumber) {
+    $cardnumber=preg_replace("/\D|\s/", "", $cardnumber);  # strip any non-digits
+    $cardlength=strlen($cardnumber);
+    $parity=$cardlength % 2;
+    $sum=0;
+    for ($i=0; $i<$cardlength; $i++) {
+      $digit=$cardnumber[$i];
+      if ($i%2==$parity) $digit=$digit*2;
+      if ($digit>9) $digit=$digit-9;
+      $sum=$sum+$digit;
+    }
+    $valid=($sum%10==0);
+    return $valid;
+}
+
+
+function _getFormattedDayUtil($timeOffset) {
+  $NO_OF_MINUTES_IN_A_DAY = 1440;
+
+  $day = floor($timeOffset / $NO_OF_MINUTES_IN_A_DAY);
+
+  return _getDayFromIntUtil($day);
+}
+
+function _getFormattedTimeUtil($timeOffset) {
+ $NO_OF_MINUTES_IN_A_DAY = 1440;
+
+ $total_minutes_in_day = intval($timeOffset) % $NO_OF_MINUTES_IN_A_DAY;
+
+ $hour = floor($total_minutes_in_day / 60);
+ $minutes = floor($total_minutes_in_day % 60);
+
+ $hour_str = "$hour";
+ $minutes_str = "$minutes";
+
+ if ($hour < 10) {
+   $hour_str = '0' . $hour_str;
+ }
+ if ($minutes < 10) {
+   $minutes_str = '0' . $minutes_str;
+ }
+
+ $full_str = $hour_str . ':' . $minutes_str;
+ return $full_str;
+}
+
+function _getDayFromIntUtil($day) {
+  $day_str = '';
+  switch($day) {
+    case 0:
+      $day_str = 'Sunday';
+      break;
+    case 1:
+      $day_str = 'Monday';
+      break;
+    case 2:
+      $day_str = 'Tuesday';
+      break;
+    case 3:
+      $day_str = 'Wednesday';
+      break;
+    case 4:
+      $day_str = 'Thursday';
+      break;
+    case 5:
+      $day_str = 'Friday';
+      break;
+    case 6:
+      $day_str = 'Saturday';
+      break;
+  }
+
+  return $day_str;
+}
+
+?>

@@ -1,0 +1,4 @@
+name = CJSF Donate
+description = CJSF Donate Module
+core = 7.x
+stylesheets[all][] = custom.css
